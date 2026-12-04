@@ -8,6 +8,7 @@ import yaml
 from dotenv import load_dotenv
 
 from src.utils.general_utils import (
+    get_expected_iso3s,
     get_missing_dates,
     get_most_recent_date,
     parse_extra_dims,
@@ -110,6 +111,9 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
             end_date,
             frequency,
             config["forecast"],
+            iso3s=get_expected_iso3s(
+                engine, dataset, output_config["sel_iso3s"]
+            ),
         )
 
     # TODO: Updating by getting the most recent COG is a bit of a shortcut...

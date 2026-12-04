@@ -4,7 +4,7 @@ from typing import List
 
 import pandas as pd
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import VARCHAR, Integer
+from sqlalchemy import VARCHAR, Integer, bindparam, text
 
 from src.utils.cloud_utils import get_container_client
 
@@ -138,6 +138,35 @@ def get_expected_dates(
     return dates
 
 
+def get_expected_iso3s(engine, dataset: str, sel_iso3s=None) -> List[str]:
+    """
+    Get the ISO3 codes that should have stats for a dataset.
+
+    Mirrors the filtering in `process_chunk`: if the iso3 table has a
+    coverage column for the dataset, only countries flagged True are kept.
+
+    Parameters
+    ----------
+    engine : sqlalchemy.engine.Engine
+        Database connection engine
+    dataset : str
+        Name of the dataset
+    sel_iso3s : list of str, optional
+        Restrict to these ISO3 codes
+
+    Returns
+    -------
+    List[str]
+        Sorted ISO3 codes expected to be present for every date
+    """
+    df_iso3s = pd.read_sql_query("SELECT * FROM iso3", engine)
+    if sel_iso3s:
+        df_iso3s = df_iso3s[df_iso3s["iso3"].isin(sel_iso3s)]
+    if dataset in df_iso3s.columns:
+        df_iso3s = df_iso3s[df_iso3s[dataset].astype(bool)]
+    return sorted(df_iso3s["iso3"].unique())
+
+
 def get_missing_dates(
     engine,
     dataset: str,
@@ -145,9 +174,13 @@ def get_missing_dates(
     end_date: str,
     frequency: str,
     forecast: bool,
+    iso3s: List[str] = None,
 ) -> List[datetime]:
     """
     Find missing dates in the database by comparing against expected dates.
+
+    If `iso3s` is given, a date also counts as missing when any of those
+    countries has no rows for it, so newly covered countries get backfilled.
 
     Parameters
     ----------
@@ -163,6 +196,8 @@ def get_missing_dates(
         Frequency of dates, either 'D' for daily or 'M' for monthly
     forecast : bool
         Whether or not the dataset is a forecast
+    iso3s : list of str, optional
+        ISO3 codes that must all have rows for a date to count as complete
 
     Returns
     -------
@@ -171,14 +206,35 @@ def get_missing_dates(
     """
     # Get all expected dates
     expected_dates = get_expected_dates(start_date, end_date, frequency)
+    if expected_dates.empty:
+        return []
 
     date_column = "issued_date" if forecast else "valid_date"
 
-    # Query existing dates from database
-    query = (
-        f"SELECT DISTINCT {date_column} FROM {dataset} ORDER BY {date_column}"
-    )
-    existing_dates = pd.read_sql_query(query, engine)
+    # Query existing dates from database, counting the expected countries
+    # present on each one
+    if iso3s:
+        query = text(
+            f"SELECT {date_column}, COUNT(DISTINCT iso3) AS n_iso3 "
+            f"FROM {dataset} WHERE iso3 IN :iso3s "
+            f"AND {date_column} BETWEEN :start AND :end "
+            f"GROUP BY {date_column}"
+        ).bindparams(bindparam("iso3s", expanding=True))
+        existing_dates = pd.read_sql_query(
+            query,
+            engine,
+            params={
+                "iso3s": list(iso3s),
+                "start": expected_dates[0].date(),
+                "end": expected_dates[-1].date(),
+            },
+        )
+        existing_dates = existing_dates[
+            existing_dates["n_iso3"] >= len(set(iso3s))
+        ]
+    else:
+        query = f"SELECT DISTINCT {date_column} FROM {dataset}"
+        existing_dates = pd.read_sql_query(query, engine)
     existing_dates[date_column] = pd.to_datetime(existing_dates[date_column])
 
     # Find missing dates

@@ -8,6 +8,8 @@ import pytest
 import rioxarray  # noqa: F401
 import xarray as xr
 from shapely.geometry import box
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
 from src.config.settings import (
     generate_date_series,
@@ -15,6 +17,8 @@ from src.config.settings import (
     load_pipeline_config,
 )
 from src.utils.cog_utils import stack_cogs
+from src.utils.database_utils import dataset_table
+from src.utils.general_utils import parse_extra_dims
 from src.utils.metadata_utils import get_available_datasets
 from src.utils.raster_utils import fast_zonal_stats_runner
 
@@ -183,3 +187,45 @@ def test_polygon_metadata_datasets_are_the_existing_ones():
     # `seas5_t2m` has no columns in the `polygon` table, so including it in
     # an `--update-metadata` run would fail the insert for every dataset
     assert sorted(get_available_datasets()) == sorted(EXISTING_DATASETS)
+
+
+def unique_key(dataset):
+    config = load_pipeline_config(dataset)
+    table = dataset_table(
+        dataset, config["forecast"], parse_extra_dims(config)
+    )
+    ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+    (line,) = [x for x in ddl.splitlines() if "UNIQUE" in x]
+    return table, line.strip().rstrip(",")
+
+
+def test_seas5_t2m_table_is_keyed_by_leadtime():
+    # Without `leadtime` in the key, each lead time written for a valid month
+    # would replace the one before it
+    table, key = unique_key("seas5_t2m")
+    assert key == (
+        "CONSTRAINT seas5_t2m_valid_date_leadtime_pcode_key "
+        "UNIQUE NULLS NOT DISTINCT (valid_date, pcode, leadtime)"
+    )
+    assert [c.name for c in table.columns] == [
+        "iso3",
+        "pcode",
+        "valid_date",
+        "issued_date",
+        "leadtime",
+        "adm_level",
+        "mean",
+        "median",
+        "min",
+        "max",
+        "count",
+        "sum",
+        "std",
+    ]
+
+
+def test_table_keys_of_other_datasets():
+    assert unique_key("era5")[1].endswith("(valid_date, pcode)")
+    assert unique_key("imerg")[1].endswith("(valid_date, pcode)")
+    assert unique_key("floodscan")[1].endswith("(valid_date, pcode, band)")
+    assert unique_key("seas5")[1].endswith("(valid_date, pcode, leadtime)")

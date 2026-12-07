@@ -114,8 +114,10 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
 
     # TODO: Updating by getting the most recent COG is a bit of a shortcut...
     if update:
-        start_date = get_most_recent_date(mode, config["blob_prefix"])
-        end_date = None
+        start_date, end_date = get_update_dates(
+            get_most_recent_date(mode, config["blob_prefix"]),
+            config.get("update_lookback_months"),
+        )
 
     dates = generate_date_series(
         start_date, end_date, frequency, missing_dates
@@ -128,7 +130,11 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
     logger.info("=" * 50)
     logger.info(f"Dataset: {dataset.upper()}")
     logger.info(f"Mode: {mode}")
-    if update:
+    if update and end_date:
+        logger.info(
+            f"Run: Updating latest stats -- {start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}"
+        )
+    elif update:
         logger.info(
             f"Run: Updating latest stats -- {start_date.strftime('%Y-%m-%d')}"
         )
@@ -150,6 +156,29 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
     logger.info("=" * 50)
 
     return output_config
+
+
+def get_update_dates(most_recent_date, lookback_months=None):
+    """Get the start and end dates to process in an `--update-stats` run.
+
+    Parameters
+    ----------
+    most_recent_date : pd.Timestamp
+        Most recent date that has a COG
+    lookback_months : int, optional
+        Number of months before the most recent date to process as well. For
+        forecasts whose lead times arrive after the issue date.
+
+    Returns
+    -------
+    tuple
+        (start_date, end_date). The end date is None when only the most recent
+        date is processed.
+    """
+    if not lookback_months:
+        return most_recent_date, None
+    start_date = most_recent_date - pd.DateOffset(months=lookback_months)
+    return start_date, most_recent_date
 
 
 def generate_date_series(

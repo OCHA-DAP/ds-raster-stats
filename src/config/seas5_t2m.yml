@@ -1,0 +1,23 @@
+# SEAS5 2 metre temperature, ensemble mean, in degrees Celsius. The COGs are on
+# the same grid as the SEAS5 precipitation COGs (config `seas5`).
+blob_prefix: seas5-t2m/monthly/processed/t2m_em_i
+start_date: 1981-01-01
+end_date: Null
+frequency: M
+forecast: True
+extra_dims:
+  - leadtime : int
+# These COGs come from the MARS archive, which releases a forecast month only
+# once that month has ended. An issue therefore gains its lead times over the
+# seven months after it is issued, so `--update-stats` recomputes this many
+# issues before the most recent one as well.
+update_lookback_months: 7
+# No columns of its own in the `polygon` table: the grid is the one `seas5`
+# uses, so the `seas5_*` pixel counts apply to this dataset too.
+polygon_metadata: False
+# The dev blob only holds 2016 and 2017 for a box over Afghanistan (60-75 E,
+# 29-38 N), so the test run is limited to what exists there.
+test:
+  start_date: 2016-01-01
+  end_date: 2017-12-01
+  iso3s: ["AFG"]

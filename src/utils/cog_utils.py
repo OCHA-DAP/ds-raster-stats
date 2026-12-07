@@ -193,12 +193,14 @@ def stack_cogs(dates, dataset, mode="dev"):
     for cog in cogs_list:
         if dataset == "era5":
             da_in = process_era5(cog, mode)
-        elif dataset == "seas5":
+        elif dataset in ("seas5", "seas5_t2m"):
             da_in = process_seas5(cog, mode)
         elif dataset == "imerg":
             da_in = process_imerg(cog, mode)
         elif dataset == "floodscan":
             da_in = process_floodscan(cog, mode)
+        else:
+            raise ValueError(f"No COG loader for dataset `{dataset}`")
         das.append(da_in)
 
     # Note that we're dropping all attributes here

@@ -77,3 +77,6 @@ pre-commit run --all-files
 
 ### Table constraints
 The table constraints are added automatically to new tables when they are created, however if an existing table needs to be updated then the scripts available in `tables_constraints.sql` can be run in order to have the constraints added. For dev and production this update requires permission to update table as admin.
+
+### New tables
+The role the pipeline writes with cannot create tables in the `public` schema of the dev and production databases. A table for a new dataset has to be created once per database by a role that can, and the write role granted `INSERT` and `UPDATE` on it. `helpers/seas5_t2m.sql` does this for `seas5_t2m`.

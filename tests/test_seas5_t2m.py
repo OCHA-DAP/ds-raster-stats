@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -229,3 +230,27 @@ def test_table_keys_of_other_datasets():
     assert unique_key("imerg")[1].endswith("(valid_date, pcode)")
     assert unique_key("floodscan")[1].endswith("(valid_date, pcode, band)")
     assert unique_key("seas5")[1].endswith("(valid_date, pcode, leadtime)")
+
+
+def test_sql_file_matches_the_table_the_code_defines():
+    # The table is created by hand from helpers/seas5_t2m.sql, because the
+    # pipeline's write role cannot create tables. If the file and the code
+    # disagree, for example on the name of the unique key, every insert fails.
+    sql = (
+        Path(__file__).parents[1].joinpath("helpers/seas5_t2m.sql").read_text()
+    )
+    statements = [
+        " ".join(
+            line for line in s.splitlines() if not line.startswith("--")
+        ).split()
+        for s in sql.split(";")
+    ]
+    create, grant = [s for s in statements if s]
+
+    table, _ = unique_key("seas5_t2m")
+    ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+    expected = ddl.replace("TABLE seas5_t2m", "TABLE public.seas5_t2m").split()
+    assert create == expected
+    assert " ".join(grant) == (
+        'GRANT INSERT, UPDATE ON public.seas5_t2m TO :"write_role"'
+    )

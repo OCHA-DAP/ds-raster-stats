@@ -9,9 +9,10 @@ extra_dims:
   - leadtime : int
 # These COGs come from the MARS archive, which releases a forecast month only
 # once that month has ended. An issue therefore gains its lead times over the
-# seven months after it is issued, so `--update-stats` recomputes this many
-# issues before the most recent one as well.
-update_lookback_months: 7
+# seven months after it is issued. With this set, `--backfill` also treats an
+# issue with fewer than 7 lead times in the table as missing, so lead times
+# released since the last run are added, however long ago that run was.
+complete_leadtimes: 7
 # No columns of its own in the `polygon` table: the grid is the one `seas5`
 # uses, so the `seas5_*` pixel counts apply to this dataset too.
 polygon_metadata: False

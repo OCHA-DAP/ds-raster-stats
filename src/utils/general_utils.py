@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 
 import pandas as pd
 from dateutil.relativedelta import relativedelta
@@ -145,6 +145,7 @@ def get_missing_dates(
     end_date: str,
     frequency: str,
     forecast: bool,
+    complete_leadtimes: Optional[int] = None,
 ) -> List[datetime]:
     """
     Find missing dates in the database by comparing against expected dates.
@@ -163,6 +164,10 @@ def get_missing_dates(
         Frequency of dates, either 'D' for daily or 'M' for monthly
     forecast : bool
         Whether or not the dataset is a forecast
+    complete_leadtimes : int, optional
+        Number of lead times a complete issue has. When given, an issue with
+        fewer lead times in the table also counts as missing, so lead times
+        released after the issue was first processed are added. Forecasts only.
 
     Returns
     -------
@@ -178,6 +183,17 @@ def get_missing_dates(
     query = (
         f"SELECT DISTINCT {date_column} FROM {dataset} ORDER BY {date_column}"
     )
+    if complete_leadtimes:
+        if not forecast:
+            raise ValueError(
+                "`complete_leadtimes` only applies to forecast datasets"
+            )
+        # Only issues with every lead time count as existing
+        query = (
+            f"SELECT issued_date FROM {dataset} GROUP BY issued_date "
+            f"HAVING COUNT(DISTINCT leadtime) >= {int(complete_leadtimes)} "
+            "ORDER BY issued_date"
+        )
     existing_dates = pd.read_sql_query(query, engine)
     existing_dates[date_column] = pd.to_datetime(existing_dates[date_column])
 

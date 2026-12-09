@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,14 +13,10 @@ from shapely.geometry import box
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
-from src.config.settings import (
-    generate_date_series,
-    get_update_dates,
-    load_pipeline_config,
-)
+from src.config.settings import load_pipeline_config
 from src.utils.cog_utils import stack_cogs
 from src.utils.database_utils import dataset_table
-from src.utils.general_utils import parse_extra_dims
+from src.utils.general_utils import get_missing_dates, parse_extra_dims
 from src.utils.metadata_utils import get_available_datasets
 from src.utils.raster_utils import fast_zonal_stats_runner
 
@@ -136,26 +133,57 @@ def test_stack_cogs_refuses_a_dataset_without_a_loader():
             stack_fake_cogs([pd.Timestamp("2026-01-01")], dataset="new")
 
 
-def test_update_dates_default_is_the_most_recent_date_only():
-    most_recent = pd.Timestamp("2026-11-01")
-    assert get_update_dates(most_recent) == (most_recent, None)
-    assert get_update_dates(most_recent, None) == (most_recent, None)
-    assert generate_date_series(most_recent, None, "M") == [[most_recent]]
-
-
-def test_update_dates_with_lookback_cover_issues_still_gaining_leadtimes():
-    most_recent = pd.Timestamp("2026-11-01")
-    start, end = get_update_dates(most_recent, 7)
-    assert (start, end) == (pd.Timestamp("2026-04-01"), most_recent)
-
-    dates = generate_date_series(start, end, "M")
-    assert dates == [
-        list(pd.date_range("2026-04-01", "2026-11-01", freq="MS"))
+def table_with_issues(leadtimes_by_issue):
+    """An in-memory table with one row per issue and lead time."""
+    # A plain sqlite3 connection, which `pd.read_sql_query` also accepts
+    engine = sqlite3.connect(":memory:")
+    rows = [
+        {"issued_date": issue, "leadtime": lt}
+        for issue, leadtimes in leadtimes_by_issue.items()
+        for lt in leadtimes
     ]
+    pd.DataFrame(rows).to_sql("seas5_t2m", engine, index=False)
+    return engine
 
-    # Across a year boundary
-    start, _ = get_update_dates(pd.Timestamp("2026-03-01"), 7)
-    assert start == pd.Timestamp("2025-08-01")
+
+# Tristan's example: the June 2026 issue was processed when only lead times 0
+# to 5 had been released, and the next run is months later
+ISSUES = {
+    "2026-05-01": range(7),
+    "2026-06-01": range(6),
+    "2026-07-01": range(7),
+}
+
+
+def missing(engine, complete_leadtimes=None, forecast=True):
+    dates = get_missing_dates(
+        engine,
+        "seas5_t2m",
+        "2026-05-01",
+        "2026-08-01",
+        "M",
+        forecast,
+        complete_leadtimes,
+    )
+    return [str(d.date()) for d in dates]
+
+
+def test_backfill_counts_an_issue_missing_leadtimes():
+    engine = table_with_issues(ISSUES)
+    # June is redone for its lead 6, August has no rows at all
+    assert missing(engine, 7) == ["2026-06-01", "2026-08-01"]
+
+
+def test_backfill_without_complete_leadtimes_is_unchanged():
+    # What `seas5` and the other datasets get: only issues with no rows
+    engine = table_with_issues(ISSUES)
+    assert missing(engine) == ["2026-08-01"]
+
+
+def test_complete_leadtimes_needs_a_forecast():
+    engine = table_with_issues(ISSUES)
+    with pytest.raises(ValueError, match="forecast"):
+        missing(engine, 7, forecast=False)
 
 
 def test_seas5_t2m_config():
@@ -164,7 +192,7 @@ def test_seas5_t2m_config():
     assert config["forecast"] is True
     assert config["frequency"] == "M"
     assert config["extra_dims"] == [{"leadtime": "int"}]
-    assert config["update_lookback_months"] == 7
+    assert config["complete_leadtimes"] == 7
     # The test run must stay inside what the dev blob holds
     assert config["test"]["iso3s"] == ["AFG"]
     assert str(config["test"]["start_date"]) == "2016-01-01"
@@ -180,7 +208,7 @@ def test_seas5_t2m_config():
 @pytest.mark.parametrize("dataset", EXISTING_DATASETS)
 def test_existing_datasets_are_not_changed(dataset):
     config = load_pipeline_config(dataset)
-    assert "update_lookback_months" not in config
+    assert "complete_leadtimes" not in config
     assert "polygon_metadata" not in config
 
 

@@ -261,9 +261,9 @@ def test_table_keys_of_other_datasets():
 
 
 def test_sql_file_matches_the_table_the_code_defines():
-    # The table is created by hand from helpers/seas5_t2m.sql, because the
-    # pipeline's write role cannot create tables. If the file and the code
-    # disagree, for example on the name of the unique key, every insert fails.
+    # Where the write role cannot create tables, the table is created by hand
+    # from helpers/seas5_t2m.sql. If the file and the code disagree, for
+    # example on the name of the unique key, every insert fails.
     sql = (
         Path(__file__).parents[1].joinpath("helpers/seas5_t2m.sql").read_text()
     )
@@ -273,7 +273,7 @@ def test_sql_file_matches_the_table_the_code_defines():
         ).split()
         for s in sql.split(";")
     ]
-    create, grant = [s for s in statements if s]
+    create, grant, index = [s for s in statements if s]
 
     table, _ = unique_key("seas5_t2m")
     ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
@@ -281,4 +281,8 @@ def test_sql_file_matches_the_table_the_code_defines():
     assert create == expected
     assert " ".join(grant) == (
         'GRANT INSERT, UPDATE ON public.seas5_t2m TO :"write_role"'
+    )
+    # Same columns and name pattern as the index on `seas5` in prod
+    assert " ".join(index) == (
+        "CREATE INDEX seas5_t2m_iso3_adm ON public.seas5_t2m (iso3, adm_level)"
     )

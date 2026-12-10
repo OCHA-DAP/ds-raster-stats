@@ -38,7 +38,8 @@ def db_engine_url(mode):
 
 def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
     """
-    Create a table for storing dataset statistics in the database.
+    Create a table for storing dataset statistics in the database, if it
+    does not exist yet.
 
     Parameters
     ----------
@@ -46,6 +47,28 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         The name of the dataset for which the table is being created.
     engine : sqlalchemy.engine.Engine
         The SQLAlchemy engine object used to connect to the database.
+    is_forecast : Bool
+        Whether or not the dataset is a forecast.
+    extra_dims : dict
+        Names and types of any extra dimensions of the dataset.
+
+    Returns
+    -------
+    None
+    """
+    table = dataset_table(dataset, is_forecast, extra_dims)
+    table.metadata.create_all(engine)
+    return
+
+
+def dataset_table(dataset, is_forecast=False, extra_dims={}):
+    """
+    Define the table for storing dataset statistics.
+
+    Parameters
+    ----------
+    dataset : str
+        The name of the dataset for which the table is being defined.
     is_forecast : Bool
         Whether or not the dataset is a forecast. Will include `leadtime` and
         `issued_date` columns if so.
@@ -55,7 +78,7 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
 
     Returns
     -------
-    None
+    sqlalchemy.Table
     """
     if extra_dims is None:
         extra_dims = {}
@@ -74,7 +97,9 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         Column("std", REAL),
     ]
 
-    unique_constraint_columns = ["valid_date", "pcode"]
+    # The extra dimensions are part of the key: a forecast has one row per
+    # valid date, pcode and lead time
+    unique_constraint_columns = ["valid_date", "pcode"] + list(extra_dims)
     table_args = [
         UniqueConstraint(
             *unique_constraint_columns,
@@ -113,17 +138,13 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
 
     for idx, dim in enumerate(extra_dims):
         columns.insert(idx + 4, Column(dim, extra_dims[dim]))
-        unique_constraint_columns.append(dim)
 
-    Table(
+    return Table(
         f"{dataset}",
         metadata,
         *columns,
         *table_args,
     )
-
-    metadata.create_all(engine)
-    return
 
 
 def create_qa_table(engine):

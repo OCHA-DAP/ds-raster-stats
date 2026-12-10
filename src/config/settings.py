@@ -110,6 +110,7 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
             end_date,
             frequency,
             config["forecast"],
+            config.get("complete_leadtimes"),
         )
 
     # TODO: Updating by getting the most recent COG is a bit of a shortcut...

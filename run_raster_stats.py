@@ -163,6 +163,7 @@ if __name__ == "__main__":
         args.mode,
         args.backfill,
         engine,
+        args.date_chunksize,
     )
     create_dataset_table(
         dataset, engine, config["forecast"], config["extra_dims"]
@@ -170,7 +171,7 @@ if __name__ == "__main__":
     df_iso3s = get_iso3_data(config["sel_iso3s"], engine)
     date_chunks = config["date_chunks"]
 
-    NUM_PROCESSES = 2
+    NUM_PROCESSES = args.processes
     logger.info(
         f"Processing {len(date_chunks)} date chunks with {NUM_PROCESSES} processes"
     )

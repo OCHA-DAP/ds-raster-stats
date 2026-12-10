@@ -53,7 +53,9 @@ def load_pipeline_config(pipeline_name):
     return config
 
 
-def config_pipeline(dataset, test, update, mode, backfill, engine):
+def config_pipeline(
+    dataset, test, update, mode, backfill, engine, date_chunksize=100
+):
     """
     Configure pipeline parameters based on dataset configuration and runtime flags.
     Also logs an overall summary of the pipeline run.
@@ -72,6 +74,8 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
         If True, include missing dates in processing
     engine : SQLEngine
         Database connection for retrieving missing dates
+    date_chunksize : int, default=100
+        Number of dates in each chunk
 
     Returns
     -------
@@ -119,7 +123,11 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
         end_date = None
 
     dates = generate_date_series(
-        start_date, end_date, frequency, missing_dates
+        start_date,
+        end_date,
+        frequency,
+        missing_dates,
+        chunk_size=date_chunksize,
     )
     output_config["date_chunks"] = dates
 

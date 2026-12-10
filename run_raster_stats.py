@@ -163,6 +163,7 @@ if __name__ == "__main__":
         args.mode,
         args.backfill,
         engine,
+        args.date_chunksize,
     )
     create_dataset_table(
         dataset, engine, config["forecast"], config["extra_dims"]
@@ -170,7 +171,7 @@ if __name__ == "__main__":
     df_iso3s = get_iso3_data(config["sel_iso3s"], engine)
     date_chunks = config["date_chunks"]
 
-    NUM_PROCESSES = 2
+    NUM_PROCESSES = args.processes
     logger.info(
         f"Processing {len(date_chunks)} date chunks with {NUM_PROCESSES} processes"
     )
@@ -179,6 +180,11 @@ if __name__ == "__main__":
         (dates, dataset, args.mode, df_iso3s, engine_url, args.chunksize)
         for dates in date_chunks
     ]
+
+    # The worker processes are forked and each opens its own connections.
+    # Close the ones this process holds first: a connection shared across the
+    # fork is closed by every worker, which breaks it for the others.
+    engine.dispose()
 
     with Pool(NUM_PROCESSES) as pool:
         pool.starmap(process_chunk, process_args)

@@ -233,6 +233,11 @@ if __name__ == "__main__":
         for dates, df_iso3s_group in tasks
     ]
 
+    # The worker processes are forked and each opens its own connections.
+    # Close the ones this process holds first: a connection shared across the
+    # fork is closed by every worker, which breaks it for the others.
+    engine.dispose()
+
     with Pool(num_processes) as pool:
         pool.starmap(process_chunk, process_args)
 

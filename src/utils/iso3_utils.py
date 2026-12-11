@@ -202,10 +202,12 @@ def get_iso3_data(iso3_codes, engine):
             bindparam("codes", expanding=True)
         )
         params = {"codes": list(iso3_codes)}
-        df = pd.read_sql_query(query, engine.connect(), params=params)
+        with engine.connect() as con:
+            df = pd.read_sql_query(query, con, params=params)
     else:
         query = text(f"SELECT * FROM {_iso3_table(engine)}")
-        df = pd.read_sql_query(query, engine.connect())
+        with engine.connect() as con:
+            df = pd.read_sql_query(query, con)
 
     return df
 

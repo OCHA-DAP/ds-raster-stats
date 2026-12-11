@@ -78,9 +78,16 @@ DSCI_AZ_BLOB_PROD_SAS_WRITE=<provided-on-request>
 # Connection to the rasterstats Postgres databases
 DSCI_AZ_DB_DEV_UID_WRITE=<provided-on-request>
 DSCI_AZ_DB_DEV_PW_WRITE=<provided-on-request>
+DSCI_AZ_DB_DEV_HOST=<provided-on-request>
+DSCI_AZ_DB_PROD_HOST=<provided-on-request>
 DSCI_AZ_DB_PROD_UID_WRITE=<provided-on-request>
 DSCI_AZ_DB_PROD_PW_WRITE=<provided-on-request>
 ```
+
+The scheduled runs are the `Raster Stats {FLOODSCAN,IMERG,ERA5,SEAS5}` Databricks
+jobs (chained from the `Run *` jobs in ds-raster-pipelines); they run on the
+shared Job Compute policy, which injects all of the variables above from the
+`dsci` secret scope.
 
 ### Pre-Commit
 
@@ -98,3 +105,9 @@ pre-commit run --all-files
 
 ### Table constraints
 The table constraints are added automatically to new tables when they are created, however if an existing table needs to be updated then the scripts available in `tables_constraints.sql` can be run in order to have the constraints added. For dev and production this update requires permission to update table as admin.
+
+### New tables
+The pipeline creates the table for a new dataset on its first run, if the role it writes with has `CREATE` on the `public` schema. Where it does not, a role that can has to create the table once and grant the write role `INSERT` and `UPDATE` on it. `helpers/seas5_t2m.sql` records the table for `seas5_t2m`, and the `(iso3, adm_level)` index to create after the first full load, which no code creates.
+
+### `sum` for temperature
+Every table has the same statistics columns. For temperature (`seas5_t2m`) `sum` is the sum of pixel values in degrees Celsius, which has no physical meaning. Use `mean`.

@@ -185,12 +185,16 @@ def stack_cogs(dates, dataset, mode="dev"):
     if len(cogs_list) == 0:
         raise Exception(f"No COGs found to process for dates: {dates}")
 
-    process_fn = {
+    process_fns = {
         "era5": process_era5,
         "seas5": process_seas5,
+        "seas5_t2m": process_seas5,
         "imerg": process_imerg,
         "floodscan": process_floodscan,
-    }[dataset]
+    }
+    if dataset not in process_fns:
+        raise ValueError(f"No COG loader for dataset `{dataset}`")
+    process_fn = process_fns[dataset]
 
     # Opens are lazy (`chunks="auto"` reads metadata only), so the bulk
     # transfer happens later, per country, in prep/clip. Threading these

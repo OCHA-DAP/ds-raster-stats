@@ -43,13 +43,20 @@ def get_available_datasets():
     """
     Get list of available datasets from config directory.
 
+    A dataset whose config sets `polygon_metadata: False` is left out. It has
+    no columns in the `polygon` table.
+
     Returns
     -------
     List[str]
         List of dataset names (based on config file names)
     """
     config_dir = Path("src") / "config"
-    return [f.stem for f in config_dir.glob("*.yml")]
+    return [
+        f.stem
+        for f in config_dir.glob("*.yml")
+        if load_pipeline_config(f.stem).get("polygon_metadata", True)
+    ]
 
 
 def select_name_column(df, adm_level):

@@ -42,7 +42,8 @@ def db_engine_url(mode):
 
 def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
     """
-    Create a table for storing dataset statistics in the database.
+    Create a table for storing dataset statistics in the database, if it
+    does not exist yet.
 
     Parameters
     ----------
@@ -50,6 +51,32 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         The name of the dataset for which the table is being created.
     engine : sqlalchemy.engine.Engine
         The SQLAlchemy engine object used to connect to the database.
+    is_forecast : Bool
+        Whether or not the dataset is a forecast.
+    extra_dims : dict
+        Names and types of any extra dimensions of the dataset.
+
+    Returns
+    -------
+    None
+    """
+    table = dataset_table(
+        dataset, is_forecast, extra_dims, dialect=engine.dialect.name
+    )
+    table.metadata.create_all(engine)
+    return
+
+
+def dataset_table(
+    dataset, is_forecast=False, extra_dims={}, dialect="postgresql"
+):
+    """
+    Define the table for storing dataset statistics.
+
+    Parameters
+    ----------
+    dataset : str
+        The name of the dataset for which the table is being defined.
     is_forecast : Bool
         Whether or not the dataset is a forecast. Will include `leadtime` and
         `issued_date` columns if so.
@@ -59,7 +86,7 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
 
     Returns
     -------
-    None
+    sqlalchemy.Table
     """
     if extra_dims is None:
         extra_dims = {}
@@ -78,6 +105,8 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         Column("std", REAL),
     ]
 
+    # The extra dimensions are part of the key: a forecast has one row per
+    # valid date, pcode and lead time
     # The constraint NAME is deliberately fixed across datasets even
     # though its column set now varies (some tables have no leadtime):
     # postgres_upsert's default `constraint=` resolves by this exact
@@ -96,7 +125,7 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         CheckConstraint("count >= 0", name="check_count"),
         CheckConstraint("adm_level between 0 AND 4", name="check_adm_level"),
     ]
-    if engine.dialect.name == "postgresql":
+    if dialect == "postgresql":
         # Regex match is postgres-only syntax; skip on local sqlite
         table_args.append(
             CheckConstraint("iso3 ~ '^[A-Z]{3}$'", name="check_iso3")
@@ -108,7 +137,7 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
         ),
         CheckConstraint("valid_date >= issued_date", name="check_valid_date"),
     ]
-    if engine.dialect.name == "postgresql":
+    if dialect == "postgresql":
         # EXTRACT/AGE are postgres-only syntax; skip on local sqlite
         forecast_tables_constraints.append(
             CheckConstraint(
@@ -130,15 +159,12 @@ def create_dataset_table(dataset, engine, is_forecast=False, extra_dims={}):
     for idx, dim in enumerate(extra_dims):
         columns.insert(idx + 4, Column(dim, extra_dims[dim]))
 
-    Table(
+    return Table(
         f"{dataset}",
         metadata,
         *columns,
         *table_args,
     )
-
-    metadata.create_all(engine)
-    return
 
 
 def create_qa_table(engine):

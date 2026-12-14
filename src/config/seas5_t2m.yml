@@ -2,7 +2,8 @@
 # the same grid as the SEAS5 precipitation COGs (config `seas5`).
 blob_prefix: seas5-t2m/monthly/processed/t2m_em_i
 start_date: 1981-01-01
-end_date: Null
+# One-year trial load for ds-raster-stats#55. This branch is throwaway.
+end_date: 1981-12-01
 frequency: M
 forecast: True
 extra_dims:

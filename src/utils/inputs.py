@@ -48,6 +48,12 @@ def cli_args():
         help="Whether to check and backfill for any missing dates",
     )
     parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="""Skip the countries that already have rows for every date
+        in their date chunk, e.g. to rerun a load that stopped partway.""",
+    )
+    parser.add_argument(
         "--num-processes",
         help="""Number of worker processes. Defaults to the
         NUM_PROCESSES env var, or 2. Each worker stacks and persists

@@ -7,7 +7,7 @@ from multiprocessing import active_children, current_process
 import coloredlogs
 import geopandas as gpd
 import pandas as pd
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from src.config.settings import (
     LOG_LEVEL,
@@ -179,6 +179,42 @@ def build_tasks(date_chunks, df_iso3s, num_processes):
     return tasks
 
 
+def drop_completed(tasks, existing_dates):
+    """
+    For --resume: drop the countries that already have rows for every
+    date of their task, and the tasks left with no countries.
+
+    A country's rows for a task are written in a single transaction
+    (pandas ``to_sql``), so rows for every date of the task mean the
+    country finished it. A country with rows for only some of the dates
+    (e.g. from an earlier run with different chunks) is kept.
+
+    Parameters
+    ----------
+    tasks : list of (dates, pandas.DataFrame)
+        Work items from ``build_tasks``.
+    existing_dates : dict
+        Maps iso3 to the set of dates (``pd.Timestamp``) that it already
+        has rows for.
+
+    Returns
+    -------
+    tuple of (list, int)
+        The remaining tasks, and the number of (task, country) pairs
+        dropped.
+    """
+    remaining, n_dropped = [], 0
+    for dates, df_iso3s in tasks:
+        needed = set(pd.to_datetime(dates))
+        done = df_iso3s["iso3"].map(
+            lambda iso3: needed <= existing_dates.get(iso3, set())
+        )
+        n_dropped += int(done.sum())
+        if not done.all():
+            remaining.append((dates, df_iso3s[~done].reset_index(drop=True)))
+    return remaining, n_dropped
+
+
 if __name__ == "__main__":
     args = cli_args()
 
@@ -216,6 +252,26 @@ if __name__ == "__main__":
 
     num_processes = args.num_processes or NUM_PROCESSES
     tasks = build_tasks(date_chunks, df_iso3s, num_processes)
+    if args.resume:
+        date_col = "issued_date" if config["forecast"] else "valid_date"
+        with engine.connect() as con:
+            df_existing = pd.read_sql_query(
+                text(
+                    f"SELECT iso3, {date_col} FROM {dataset} "
+                    f"GROUP BY iso3, {date_col}"
+                ),
+                con,
+            )
+        existing_dates = {
+            iso3: set(pd.to_datetime(group[date_col]))
+            for iso3, group in df_existing.groupby("iso3")
+        }
+        n_pairs = sum(len(group) for _, group in tasks)
+        tasks, n_dropped = drop_completed(tasks, existing_dates)
+        logger.info(
+            f"--resume: skipping {n_dropped} of {n_pairs} (task, country) "
+            f"pairs that are already in `{dataset}`"
+        )
     logger.info(
         f"Processing {len(date_chunks)} date chunks "
         f"({len(tasks)} tasks) with {num_processes} processes"

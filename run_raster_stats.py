@@ -1,4 +1,6 @@
+import faulthandler
 import logging
+import resource
 import sys
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -56,6 +58,9 @@ def setup_logger(name, level=logging.INFO):
 def process_chunk(
     dates, dataset, mode, df_iso3s, engine_url, chunksize, forecast
 ):
+    # Print a traceback if a C extension crashes the worker (otherwise it
+    # dies without a trace)
+    faulthandler.enable()
     process_name = current_process().name
     logger = setup_logger(f"{process_name}: {dataset}_{dates[0]}")
     logger.info(
@@ -78,7 +83,14 @@ def process_chunk(
                 if not row[dataset]:
                     logger.info(f"Skipping {iso3}...")
                     continue
-            logger.info(f"Processing data for {iso3}...")
+            # ru_maxrss is in kilobytes on Linux, bytes on macOS
+            peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (
+                1e9 if sys.platform == "darwin" else 1e6
+            )
+            logger.info(
+                f"Processing data for {iso3}... "
+                f"(worker peak memory so far {peak_gb:.2f} GB)"
+            )
 
             shp_dir = load_shp_cached(iso3, mode)
             gdf = gpd.read_file(f"{shp_dir}/{iso3.lower()}_adm0.shp")

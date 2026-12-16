@@ -1,7 +1,8 @@
 import logging
 import sys
 import traceback
-from multiprocessing import Pool, current_process
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import active_children, current_process
 
 import coloredlogs
 import geopandas as gpd
@@ -238,7 +239,27 @@ if __name__ == "__main__":
     # fork is closed by every worker, which breaks it for the others.
     engine.dispose()
 
-    with Pool(num_processes) as pool:
-        pool.starmap(process_chunk, process_args)
+    # Not multiprocessing.Pool: when a worker dies (e.g. the kernel kills it
+    # for running out of memory), Pool replaces it and waits forever for the
+    # lost task, so the run hangs until its timeout. The executor raises
+    # BrokenProcessPool instead. On any failure, stop the other workers too,
+    # so the run fails now rather than after the remaining chunks finish.
+    with ProcessPoolExecutor(num_processes) as executor:
+        futures = {
+            executor.submit(process_chunk, *task_args): task_args[0]
+            for task_args in process_args
+        }
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                logger.error(
+                    f"{type(e).__name__} in the task for dates from "
+                    f"{futures[future][0]:%Y-%m-%d}; stopping all workers"
+                )
+                executor.shutdown(wait=False, cancel_futures=True)
+                for process in active_children():
+                    process.terminate()
+                raise
 
     logger.info("Done calculating and saving stats.")

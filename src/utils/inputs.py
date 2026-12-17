@@ -47,4 +47,26 @@ def cli_args():
         action="store_true",
         help="Whether to check and backfill for any missing dates",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="""Skip the countries that already have rows for every date
+        in their date chunk, e.g. to rerun a load that stopped partway.""",
+    )
+    parser.add_argument(
+        "--max-countries-per-task",
+        help="""Split each date chunk's countries into tasks of at most
+        this many. Each round of tasks gets new worker processes, so
+        this caps how much memory a worker builds up.""",
+        type=int,
+        default=None,
+    )
+    parser.add_argument(
+        "--num-processes",
+        help="""Number of worker processes. Defaults to the
+        NUM_PROCESSES env var, or 2. Each worker stacks and persists
+        its own COGs, so raising this raises peak memory.""",
+        type=int,
+        default=None,
+    )
     return parser.parse_args()

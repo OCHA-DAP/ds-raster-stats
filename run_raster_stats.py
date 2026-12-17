@@ -147,14 +147,15 @@ def process_chunk(
         engine.dispose()
 
 
-def build_tasks(date_chunks, df_iso3s, num_processes):
+def build_tasks(date_chunks, df_iso3s, num_processes, max_countries=None):
     """
     Build (dates, df_iso3s) work items for the process pool.
 
     Date chunks are the primary unit of parallelism. When there are
     fewer chunks than workers (e.g. the daily/monthly update runs,
     which have a single date), countries are also split across workers
-    so the run still parallelizes.
+    so the run still parallelizes. With ``max_countries``, countries are
+    also split so that no task has more than that many.
     """
     if not len(df_iso3s):
         # never a valid production state: a typo'd sel_iso3s or the wrong
@@ -170,6 +171,8 @@ def build_tasks(date_chunks, df_iso3s, num_processes):
         -(-num_processes // len(date_chunks)),  # ceil division
         len(df_iso3s),
     )
+    if max_countries:
+        n_groups = max(n_groups, -(-len(df_iso3s) // max_countries))
     iso3_groups = [
         df_iso3s.iloc[i::n_groups].reset_index(drop=True)
         for i in range(n_groups)
@@ -263,7 +266,9 @@ if __name__ == "__main__":
     date_chunks = config["date_chunks"]
 
     num_processes = args.num_processes or NUM_PROCESSES
-    tasks = build_tasks(date_chunks, df_iso3s, num_processes)
+    tasks = build_tasks(
+        date_chunks, df_iso3s, num_processes, args.max_countries_per_task
+    )
     if args.resume:
         date_col = "issued_date" if config["forecast"] else "valid_date"
         with engine.connect() as con:
@@ -307,27 +312,43 @@ if __name__ == "__main__":
     # fork is closed by every worker, which breaks it for the others.
     engine.dispose()
 
+    # Run the tasks in rounds of num_processes, each round with newly forked
+    # workers that exit when it ends. A worker's memory grows with every
+    # country it processes (about 0.25 GB each on Databricks), so workers
+    # that live for a whole backfill run out of memory; ending them after
+    # each round returns their memory to the system. With
+    # --max-countries-per-task this caps each worker's memory. (The
+    # executor's max_tasks_per_child would recycle per task, but it needs
+    # spawned workers, and on Databricks those can't find functions defined
+    # in this script.)
+    #
     # Not multiprocessing.Pool: when a worker dies (e.g. the kernel kills it
     # for running out of memory), Pool replaces it and waits forever for the
     # lost task, so the run hangs until its timeout. The executor raises
     # BrokenProcessPool instead. On any failure, stop the other workers too,
-    # so the run fails now rather than after the remaining chunks finish.
-    with ProcessPoolExecutor(num_processes) as executor:
-        futures = {
-            executor.submit(process_chunk, *task_args): task_args[0]
-            for task_args in process_args
-        }
-        for future in as_completed(futures):
-            try:
-                future.result()
-            except Exception as e:
-                logger.error(
-                    f"{type(e).__name__} in the task for dates from "
-                    f"{futures[future][0]:%Y-%m-%d}; stopping all workers"
-                )
-                executor.shutdown(wait=False, cancel_futures=True)
-                for process in active_children():
-                    process.terminate()
-                raise
+    # so the run fails now rather than after the remaining tasks finish.
+    n_rounds = -(-len(process_args) // num_processes)
+    for i in range(n_rounds):
+        round_args = process_args[i * num_processes : (i + 1) * num_processes]
+        logger.info(
+            f"Round {i + 1} of {n_rounds}: {len(round_args)} tasks"
+        )
+        with ProcessPoolExecutor(len(round_args)) as executor:
+            futures = {
+                executor.submit(process_chunk, *task_args): task_args[0]
+                for task_args in round_args
+            }
+            for future in as_completed(futures):
+                try:
+                    future.result()
+                except Exception as e:
+                    logger.error(
+                        f"{type(e).__name__} in the task for dates from "
+                        f"{futures[future][0]:%Y-%m-%d}; stopping all workers"
+                    )
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    for process in active_children():
+                        process.terminate()
+                    raise
 
     logger.info("Done calculating and saving stats.")

@@ -25,11 +25,7 @@ from src.utils.database_utils import (
 from src.utils.inputs import cli_args
 from src.utils.iso3_utils import create_iso3_df, get_iso3_data, load_shp_cached
 from src.utils.metadata_utils import process_polygon_metadata
-from src.utils.zonal_utils import (
-    clip_raster,
-    validate_stats_df,
-    zonal_stats_runner,
-)
+from src.utils.raster_utils import fast_zonal_stats_runner, prep_raster
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=LOG_LEVEL, logger=logger)
@@ -52,9 +48,43 @@ def setup_logger(name, level=logging.INFO):
     return logger
 
 
+def stats_functions(zonal_method):
+    """
+    The raster-preparation, stats and validation functions for a method.
+
+    "legacy" upsamples to 0.05 degrees and rasterizes each admin unit
+    (``raster_utils``), validating each row as it goes, so it needs no
+    separate validation step. "weighted" computes stats at native
+    resolution from exact coverage fractions (``zonal_utils``).
+
+    ``zonal_utils`` is imported only for "weighted". It needs exactextract,
+    which the Databricks jobs for the legacy datasets don't install, so a
+    top-level import would make those jobs fail at start-up.
+    """
+    if zonal_method == "weighted":
+        from src.utils.zonal_utils import (
+            clip_raster,
+            validate_stats_df,
+            zonal_stats_runner,
+        )
+
+        return clip_raster, zonal_stats_runner, validate_stats_df
+    if zonal_method == "legacy":
+        return prep_raster, fast_zonal_stats_runner, None
+    raise ValueError(f"Unknown zonal_method `{zonal_method}`")
+
+
 def process_chunk(
-    dates, dataset, mode, df_iso3s, engine_url, chunksize, forecast
+    dates,
+    dataset,
+    mode,
+    df_iso3s,
+    engine_url,
+    chunksize,
+    forecast,
+    zonal_method,
 ):
+    prepare_raster, stats_runner, validate = stats_functions(zonal_method)
     process_name = current_process().name
     logger = setup_logger(f"{process_name}: {dataset}_{dates[0]}")
     logger.info(
@@ -82,7 +112,7 @@ def process_chunk(
             shp_dir = load_shp_cached(iso3, mode)
             gdf = gpd.read_file(f"{shp_dir}/{iso3.lower()}_adm0.shp")
             try:
-                ds_clipped = clip_raster(ds, gdf, logger=logger)
+                ds_clipped = prepare_raster(ds, gdf, logger=logger)
             except Exception as e:
                 logger.error(f"Error preparing raster for {iso3}: {e}")
                 stack_trace = traceback.format_exc()
@@ -96,7 +126,7 @@ def process_chunk(
                         f"{shp_dir}/{iso3.lower()}_adm{adm_level}.shp"
                     )
                     logger.debug(f"Computing stats for adm{adm_level}...")
-                    df_results = zonal_stats_runner(
+                    df_results = stats_runner(
                         ds_clipped,
                         gdf,
                         adm_level,
@@ -108,7 +138,8 @@ def process_chunk(
                 if not all_results:
                     continue
                 df_all_results = pd.concat(all_results, ignore_index=True)
-                validate_stats_df(df_all_results, forecast)
+                if validate is not None:
+                    validate(df_all_results, forecast)
                 logger.debug(
                     f"Writing {len(df_all_results)} rows to database..."
                 )
@@ -134,7 +165,7 @@ def process_chunk(
         engine.dispose()
 
 
-def build_tasks(date_chunks, df_iso3s, num_processes):
+def build_tasks(date_chunks, df_iso3s, num_processes, split_countries=True):
     """
     Build (dates, df_iso3s) work items for the process pool.
 
@@ -142,6 +173,11 @@ def build_tasks(date_chunks, df_iso3s, num_processes):
     fewer chunks than workers (e.g. the daily/monthly update runs,
     which have a single date), countries are also split across workers
     so the run still parallelizes.
+
+    With ``split_countries=False`` there is one task per date chunk, each
+    with every country, as before the weighted method. The legacy method
+    uses that: splitting would run two workers at once on a daily update,
+    each holding its own upsampled rasters, where today one does the work.
     """
     if not len(df_iso3s):
         # never a valid production state: a typo'd sel_iso3s or the wrong
@@ -153,6 +189,8 @@ def build_tasks(date_chunks, df_iso3s, num_processes):
     if not date_chunks:
         logger.warning("No dates to process; nothing to do")
         return []
+    if not split_countries:
+        return [(dates, df_iso3s) for dates in date_chunks]
     n_groups = min(
         -(-num_processes // len(date_chunks)),  # ceil division
         len(df_iso3s),
@@ -213,11 +251,22 @@ if __name__ == "__main__":
     df_iso3s = get_iso3_data(config["sel_iso3s"], engine)
     date_chunks = config["date_chunks"]
 
+    zonal_method = config["zonal_method"]
+    # Fail here, before any worker starts, if the method's dependencies
+    # are missing (exactextract for "weighted")
+    stats_functions(zonal_method)
+
     num_processes = args.num_processes or NUM_PROCESSES
-    tasks = build_tasks(date_chunks, df_iso3s, num_processes)
+    tasks = build_tasks(
+        date_chunks,
+        df_iso3s,
+        num_processes,
+        split_countries=zonal_method == "weighted",
+    )
     logger.info(
         f"Processing {len(date_chunks)} date chunks "
-        f"({len(tasks)} tasks) with {num_processes} processes"
+        f"({len(tasks)} tasks) with {num_processes} processes, "
+        f"zonal_method={zonal_method}"
     )
 
     process_args = [
@@ -229,6 +278,7 @@ if __name__ == "__main__":
             engine_url,
             args.chunksize,
             config["forecast"],
+            zonal_method,
         )
         for dates, df_iso3s_group in tasks
     ]

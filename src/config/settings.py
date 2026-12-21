@@ -48,6 +48,30 @@ logger = logging.getLogger(__name__)
 coloredlogs.install(level=LOG_LEVEL, logger=logger)
 
 
+# How zonal stats are computed. "legacy" upsamples each raster to
+# UPSAMPLED_RESOLUTION and rasterizes the admin units; "weighted" uses
+# exact coverage fractions at native resolution (src/utils/zonal_utils.py).
+# A dataset's table must hold one method only, so each dataset's config
+# sets `zonal_method` to the method its whole table was computed with.
+# Changing it for an existing dataset means recomputing that table in full.
+ZONAL_METHODS = ("legacy", "weighted")
+
+
+def get_zonal_method(config):
+    """
+    The zonal-stats method a dataset config sets, "legacy" if it sets none.
+
+    Raises ValueError for any other value.
+    """
+    zonal_method = config.get("zonal_method", "legacy")
+    if zonal_method not in ZONAL_METHODS:
+        raise ValueError(
+            f"zonal_method must be one of {ZONAL_METHODS}, "
+            f"not `{zonal_method}`"
+        )
+    return zonal_method
+
+
 def load_pipeline_config(pipeline_name):
     config_path = os.path.join(
         os.path.dirname(__file__), f"{pipeline_name}.yml"
@@ -89,12 +113,15 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
                 Selected ISO3 country codes, if any
             extra_dims : dict
                 Additional dimension parameters
+            zonal_method : str
+                "legacy" or "weighted"; see ZONAL_METHODS
     """
     config = load_pipeline_config(dataset)
     config_section = config["test"] if test else config
 
     output_config = {}
     output_config["forecast"] = config["forecast"]
+    output_config["zonal_method"] = get_zonal_method(config)
     output_config["extra_dims"] = parse_extra_dims(config)
     output_config["sel_iso3s"] = config_section.get("iso3s")
 
@@ -133,6 +160,7 @@ def config_pipeline(dataset, test, update, mode, backfill, engine):
     logger.info("=" * 50)
     logger.info(f"Dataset: {dataset.upper()}")
     logger.info(f"Mode: {mode}")
+    logger.info(f"Zonal method: {output_config['zonal_method']}")
     if update:
         logger.info(
             f"Run: Updating latest stats -- {start_date.strftime('%Y-%m-%d')}"

@@ -5,6 +5,9 @@ start_date: 1981-01-01
 end_date: Null
 frequency: M
 forecast: True
+# The whole prod table was loaded with the weighted method (ds-raster-stats
+# #55), so every run must use it too.
+zonal_method: weighted
 extra_dims:
   - leadtime : int
 # These COGs come from the MARS archive, which releases a forecast month only

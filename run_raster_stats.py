@@ -1,7 +1,10 @@
+import ctypes
 import logging
+import multiprocessing
 import sys
 import traceback
-from multiprocessing import Pool, current_process
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import active_children, current_process
 
 import coloredlogs
 import geopandas as gpd
@@ -46,6 +49,21 @@ def setup_logger(name, level=logging.INFO):
         logger.addHandler(handler)
 
     return logger
+
+
+def release_freed_memory():
+    """
+    Return the memory freed since the last call to the operating system.
+
+    On Linux, glibc keeps the memory that the stats steps free instead of
+    returning it, so a worker's memory grows with every country it
+    processes (about 0.3 GB per country in a test on Databricks, see
+    ds-raster-stats#55) until a long run is killed for running out of
+    memory. ``malloc_trim(0)`` returns it. macOS returns freed memory on
+    its own and has no ``malloc_trim``.
+    """
+    if sys.platform.startswith("linux"):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
 def stats_functions(zonal_method):
@@ -107,6 +125,7 @@ def process_chunk(
                 if not row[dataset]:
                     logger.info(f"Skipping {iso3}...")
                     continue
+            release_freed_memory()
             logger.info(f"Processing data for {iso3}...")
 
             shp_dir = load_shp_cached(iso3, mode)
@@ -247,6 +266,45 @@ def build_process_args(
     ]
 
 
+def run_tasks(func, process_args, num_processes):
+    """
+    Run ``func(*args)`` for each ``args`` in ``process_args`` in
+    ``num_processes`` worker processes, and fail as soon as one task fails.
+
+    Not ``multiprocessing.Pool``: when a worker dies (e.g. the kernel kills
+    it for running out of memory), ``Pool`` starts a new worker and waits
+    forever for the lost task, so the run hangs until the job's timeout.
+    ``ProcessPoolExecutor`` raises ``BrokenProcessPool`` instead. On any
+    failure the other workers are stopped too, so the run fails now rather
+    than after the remaining tasks finish.
+
+    The workers are forked explicitly. Spawned and forkserver workers
+    import ``__main__`` again to find ``func``, and Databricks runs this
+    script with no ``__main__.__file__``, so they can't find it. Python
+    3.14 makes forkserver the default on Linux.
+
+    The first element of each ``args`` is the task's list of dates, which
+    the error message names.
+    """
+    context = multiprocessing.get_context("fork")
+    with ProcessPoolExecutor(num_processes, mp_context=context) as executor:
+        futures = {
+            executor.submit(func, *args): args[0] for args in process_args
+        }
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                logger.error(
+                    f"{type(e).__name__} in the task for dates from "
+                    f"{futures[future][0]:%Y-%m-%d}, stopping all workers"
+                )
+                executor.shutdown(wait=False, cancel_futures=True)
+                for process in active_children():
+                    process.terminate()
+                raise
+
+
 if __name__ == "__main__":
     args = cli_args()
 
@@ -302,7 +360,6 @@ if __name__ == "__main__":
         f"zonal_method={config['zonal_method']}"
     )
 
-    with Pool(num_processes) as pool:
-        pool.starmap(process_chunk, process_args)
+    run_tasks(process_chunk, process_args, num_processes)
 
     logger.info("Done calculating and saving stats.")

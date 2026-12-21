@@ -22,8 +22,10 @@ dataset config must set it: a run refuses a config without it.
 
 Moving an existing dataset to `weighted` means recomputing its table in
 full. A dataset always writes to the table named after it, so the order
-matters: pause the dataset's job, rename its table to `{dataset}_legacy`,
-merge the `zonal_method` change, run the full archive (which creates a
+matters: pause the dataset's job, rename its table to `{dataset}_legacy`
+(and its unique constraint `{dataset}_valid_date_leadtime_pcode_key` and
+any indexes, whose names Postgres doesn't change with the table's and
+which the fresh table would clash with), merge the `zonal_method` change, run the full archive (which creates a
 fresh table), then resume the job. Merging the config change while the
 job still runs on the old table would upsert `weighted` rows into it.
 

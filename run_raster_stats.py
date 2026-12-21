@@ -185,7 +185,7 @@ def run_tasks(func, process_args, num_processes):
             except Exception as e:
                 logger.error(
                     f"{type(e).__name__} in the task for dates from "
-                    f"{futures[future][0]:%Y-%m-%d}; stopping all workers"
+                    f"{futures[future][0]:%Y-%m-%d}, stopping all workers"
                 )
                 executor.shutdown(wait=False, cancel_futures=True)
                 for process in active_children():

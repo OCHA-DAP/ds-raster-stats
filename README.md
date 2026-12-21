@@ -39,9 +39,9 @@ values. The weight matrices are cached under the system temp dir
 (configurable via `WEIGHTS_CACHE_DIR`) and are reused across date
 chunks, worker processes, and runs on the same machine. A Databricks job
 for a `weighted` dataset needs `exactextract==0.3.0` in its library list;
-jobs for `legacy` datasets don't. The `seas5_t2m` load (#56) also pinned
-`scipy==1.15.3` and `affine==2.3.1`, for the Python 3.10 reasons given in
-`requirements.txt`; on a Python 3.11 runtime they are a precaution.
+jobs for `legacy` datasets don't. `requirements.txt` also pins
+`scipy==1.15.3` and `affine==2.3.1`, for the Python 3.10 reasons given
+there; on a Python 3.11 runtime adding them to the job is a precaution.
 
 `--update-metadata` always uses the `legacy` code.
 

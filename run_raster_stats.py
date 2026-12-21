@@ -216,6 +216,37 @@ def build_tasks(date_chunks, df_iso3s, num_processes, split_countries=True):
     return tasks
 
 
+def build_process_args(
+    config, df_iso3s, dataset, mode, engine_url, chunksize, num_processes
+):
+    """
+    The arguments of each ``process_chunk`` call, one tuple per task.
+
+    The dataset's ``zonal_method`` goes to every task, and decides how the
+    tasks are built: only "weighted" runs split countries across workers.
+    """
+    zonal_method = config["zonal_method"]
+    tasks = build_tasks(
+        config["date_chunks"],
+        df_iso3s,
+        num_processes,
+        split_countries=zonal_method == "weighted",
+    )
+    return [
+        (
+            dates,
+            dataset,
+            mode,
+            df_iso3s_group,
+            engine_url,
+            chunksize,
+            config["forecast"],
+            zonal_method,
+        )
+        for dates, df_iso3s_group in tasks
+    ]
+
+
 if __name__ == "__main__":
     args = cli_args()
 
@@ -251,37 +282,25 @@ if __name__ == "__main__":
     df_iso3s = get_iso3_data(config["sel_iso3s"], engine)
     date_chunks = config["date_chunks"]
 
-    zonal_method = config["zonal_method"]
     # Fail here, before any worker starts, if the method's dependencies
     # are missing (exactextract for "weighted")
-    stats_functions(zonal_method)
+    stats_functions(config["zonal_method"])
 
     num_processes = args.num_processes or NUM_PROCESSES
-    tasks = build_tasks(
-        date_chunks,
+    process_args = build_process_args(
+        config,
         df_iso3s,
+        dataset,
+        args.mode,
+        engine_url,
+        args.chunksize,
         num_processes,
-        split_countries=zonal_method == "weighted",
     )
     logger.info(
         f"Processing {len(date_chunks)} date chunks "
-        f"({len(tasks)} tasks) with {num_processes} processes, "
-        f"zonal_method={zonal_method}"
+        f"({len(process_args)} tasks) with {num_processes} processes, "
+        f"zonal_method={config['zonal_method']}"
     )
-
-    process_args = [
-        (
-            dates,
-            dataset,
-            args.mode,
-            df_iso3s_group,
-            engine_url,
-            args.chunksize,
-            config["forecast"],
-            zonal_method,
-        )
-        for dates, df_iso3s_group in tasks
-    ]
 
     with Pool(num_processes) as pool:
         pool.starmap(process_chunk, process_args)

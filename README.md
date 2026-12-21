@@ -17,11 +17,15 @@ slightly (see the [method-change page](https://ocha-dap.github.io/ds-raster-stat
 and nothing in a row records which method made it, so a table that mixed
 them could not be compared with its own history. So `zonal_method` is
 set in each dataset's config, where it records the method the whole table
-was computed with, and there is no command-line option for it. Moving an
-existing dataset to
-`weighted` means recomputing its table in full, in the same change as the
-config edit (preferably into a new table, keeping the old one as
-`{dataset}_legacy`). A config without `zonal_method` uses `legacy`.
+was computed with, and there is no command-line option for it. Every
+dataset config must set it: a run refuses a config without it.
+
+Moving an existing dataset to `weighted` means recomputing its table in
+full. A dataset always writes to the table named after it, so the order
+matters: pause the dataset's job, rename its table to `{dataset}_legacy`,
+merge the `zonal_method` change, run the full archive (which creates a
+fresh table), then resume the job. Merging the config change while the
+job still runs on the old table would upsert `weighted` rows into it.
 
 **`weighted`:** for each (country, admin level) a sparse weight matrix is
 built once with [`exactextract`](https://github.com/isciences/exactextract)
@@ -34,8 +38,10 @@ equivalent number of 0.05° pixels for continuity with the `legacy`
 values. The weight matrices are cached under the system temp dir
 (configurable via `WEIGHTS_CACHE_DIR`) and are reused across date
 chunks, worker processes, and runs on the same machine. A Databricks job
-for a `weighted` dataset needs `exactextract==0.3.0`, `scipy==1.15.3` and
-`affine==2.3.1` in its library list; jobs for `legacy` datasets don't.
+for a `weighted` dataset needs `exactextract==0.3.0` in its library list;
+jobs for `legacy` datasets don't. The `seas5_t2m` load (#56) also pinned
+`scipy==1.15.3` and `affine==2.3.1`, for the Python 3.10 reasons given in
+`requirements.txt`; on a Python 3.11 runtime they are a precaution.
 
 `--update-metadata` always uses the `legacy` code.
 
@@ -44,10 +50,10 @@ for a `weighted` dataset needs `exactextract==0.3.0`, `scipy==1.15.3` and
 This pipeline can be run from the command line by calling `python run_raster_stats.py` with appropriate input args:
 
 ```
-usage: run_raster_stats.py [-h] [--mode {local,dev,prod}] [--test] {seas5,era5,imerg,floodscan}
+usage: run_raster_stats.py [-h] [--mode {local,dev,prod}] [--test] {seas5,seas5_t2m,era5,imerg,floodscan}
 
 positional arguments:
-  {seas5,era5,imerg,floodscan}    Dataset for which to calculate raster stats
+  {seas5,seas5_t2m,era5,imerg,floodscan}    Dataset for which to calculate raster stats
 
 options:
   -h, --help            show this help message and exit

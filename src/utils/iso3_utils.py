@@ -104,10 +104,11 @@ def load_shp_cached(iso3, mode, cache_dir=None):
             ),
         )
     blob_mode = "dev" if mode == "local" else mode
-    # Deliberately not caught: an unreachable blob must fail the country
-    # loudly (process_chunk logs it to the qa table like any other
-    # per-country error) rather than silently reusing a cached copy of
-    # unbounded age -- which is the drift this ETag key exists to stop.
+    # Deliberately not caught: an unreachable blob must fail loudly rather
+    # than silently reuse a cached copy of unbounded age -- which is the
+    # drift this ETag key exists to stop. process_chunk calls this outside
+    # its per-country try blocks, so the error fails the whole task (as
+    # the download did before this cache), and is not logged to qa.
     props = (
         get_container_client(blob_mode, "polygon")
         .get_blob_client(f"{iso3.lower()}_shp.zip")

@@ -54,16 +54,25 @@ coloredlogs.install(level=LOG_LEVEL, logger=logger)
 # A dataset's table must hold one method only, so each dataset's config
 # sets `zonal_method` to the method its whole table was computed with.
 # Changing it for an existing dataset means recomputing that table in full.
+# Every dataset config must set it.
 ZONAL_METHODS = ("legacy", "weighted")
 
 
 def get_zonal_method(config):
     """
-    The zonal-stats method a dataset config sets, "legacy" if it sets none.
+    The zonal-stats method a dataset config sets.
 
-    Raises ValueError for any other value.
+    Raises ValueError if the config doesn't set one, or sets another value.
+    There is no default: a dataset whose config forgot the key would
+    otherwise be computed with whichever method the default named, with no
+    error, whatever method its table holds.
     """
-    zonal_method = config.get("zonal_method", "legacy")
+    if "zonal_method" not in config:
+        raise ValueError(
+            "The dataset's config must set zonal_method to one of "
+            f"{ZONAL_METHODS}: the method its whole table is computed with"
+        )
+    zonal_method = config["zonal_method"]
     if zonal_method not in ZONAL_METHODS:
         raise ValueError(
             f"zonal_method must be one of {ZONAL_METHODS}, "

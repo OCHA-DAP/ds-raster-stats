@@ -1,14 +1,16 @@
 """
 Weight-matrix based zonal statistics.
 
-This module replaces the upsample-then-rasterize approach in
-``raster_utils.py``. Instead of physically resampling every raster to
-0.05 degrees and re-scanning each admin polygon for every date slice,
-we compute a sparse coverage-weight matrix ``W`` once per (country,
-admin level) with ``exactextract`` -- ``W[adm, pixel]`` is the exact
-fraction of the native pixel's area covered by the admin polygon --
-and then compute all statistics for every date (and leadtime/band)
-slice at once with sparse matrix products.
+This module is the "weighted" method. The other, "legacy", is the
+upsample-then-rasterize approach in ``raster_utils.py``, and each
+dataset's config chooses one with ``zonal_method``. Instead of
+physically resampling every raster to 0.05 degrees and re-scanning each
+admin polygon for every date slice, we compute a sparse coverage-weight
+matrix ``W`` once per (country, admin level) with ``exactextract`` --
+``W[adm, pixel]`` is the exact fraction of the native pixel's area
+covered by the admin polygon -- and then compute all statistics for
+every date (and leadtime/band) slice at once with sparse matrix
+products.
 
 ``count`` and ``sum`` are scaled by the area ratio between the native
 resolution and ``UPSAMPLED_RESOLUTION`` so that values remain on the

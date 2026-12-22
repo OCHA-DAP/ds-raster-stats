@@ -3,6 +3,9 @@ start_date: 1998-01-01
 end_date: Null
 frequency: D
 forecast: False
+# The whole table was computed with the legacy method. Switching to
+# `weighted` means recomputing the table in full (see README).
+zonal_method: legacy
 test:
   start_date: 1998-01-01
   end_date: Null

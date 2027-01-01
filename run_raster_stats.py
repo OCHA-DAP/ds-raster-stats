@@ -338,6 +338,7 @@ if __name__ == "__main__":
         dataset, engine, config["forecast"], config["extra_dims"]
     )
     df_iso3s = get_iso3_data(config["sel_iso3s"], engine)
+    engine.dispose()
     date_chunks = config["date_chunks"]
 
     # Fail here, before any worker starts, if the method's dependencies
